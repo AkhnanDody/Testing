@@ -3,6 +3,8 @@ package com.golda.veniceseedream.ui
 import android.app.Application
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -16,53 +18,61 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-
-enum class GenerateMode { TEXT2IMAGE, IMG2IMG }
+import java.io.File
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    companion object {
+        /** Referensi edit dikunci maks 2 gambar. */
+        const val MAX_REFERENCES = 2
+    }
 
     private val app = application
     private val settingsStore = SettingsStore(application)
     private val galleryStore = GalleryStore(application)
 
-    val galleryDir get() = galleryStore.galleryDir
+    val galleryDir: File get() = galleryStore.galleryDir
 
     val apiKey: StateFlow<String> = settingsStore.apiKeyFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
-    var mode by mutableStateOf(GenerateMode.TEXT2IMAGE)
+    /** 0 = Beranda, 1 = Galeri */
+    var selectedTab by mutableIntStateOf(0)
+        private set
 
     var prompt by mutableStateOf("")
-    var resolution by mutableStateOf(Options.RESOLUTIONS.first())
-    var aspectRatio by mutableStateOf(Options.ASPECT_RATIOS.first())
-    /** Rasio & resolusi khusus img2img — dikirim ke /image/edit. */
-    var editResolution by mutableStateOf(Options.EDIT_RESOLUTIONS.first())
-    var editAspectRatio by mutableStateOf(Options.ASPECT_RATIOS.first())
+    var aspectLabel by mutableStateOf("1:1")
 
-    /** Gambar referensi img2img, sudah dikompresi (maks 1024px) di client. */
-    var referenceImage by mutableStateOf<ImageCompressor.CompressedImage?>(null)
+    /** Model teks terpilih; saat ada referensi, model edit yang dipakai. */
+    var textModel by mutableStateOf(Options.MODEL_SEEDREAM)
         private set
+
+    /** Gambar referensi edit, maks 2; kosong = generate dari teks. */
+    val references = mutableStateListOf<ImageCompressor.CompressedImage>()
     var isCompressing by mutableStateOf(false)
         private set
-
-    /** Error seputar input di Beranda (mis. gambar referensi gagal diproses).
-     *  Error generate TIDAK di sini — sesuai filosofi aplikasi, hasil dan
-     *  kegagalan generate muncul sebagai item di Galeri. */
-    var errorMessage by mutableStateOf<String?>(null)
-        private set
-
-    /** True sesaat setelah Generate ditekan — HomeScreen langsung pindah ke Galeri. */
-    var navigateToGallery by mutableStateOf(false)
+    var referenceMessage by mutableStateOf<String?>(null)
         private set
 
     var galleryItems by mutableStateOf<List<GalleryItem>>(emptyList())
         private set
+
+    val hasApiKey: Boolean get() = apiKey.value.isNotBlank()
+    val isEditing: Boolean get() = references.isNotEmpty()
+
+    /** Model yang benar-benar akan dipakai generate berikutnya. */
+    val activeModel: String get() = if (isEditing) Options.MODEL_EDIT else textModel
 
     init {
         viewModelScope.launch {
             galleryStore.failStalePending()
             galleryItems = galleryStore.load()
         }
+    }
+
+    fun selectTab(index: Int) {
+        selectedTab = index
+        if (index == 1) refreshGallery()
     }
 
     fun saveApiKey(key: String) {
@@ -73,121 +83,151 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { settingsStore.clearApiKey() }
     }
 
-    fun usePrompt(text: String) {
-        prompt = text
+    /** Ganti model teks; rasio yang tidak didukung model baru direset ke Auto. */
+    fun selectTextModel(model: String) {
+        textModel = model
+        if (aspectLabel !in Options.aspectsFor(model, isEditing)) {
+            aspectLabel = Options.AUTO
+        }
     }
 
-    /** Ganti mode Text2Image/Img2Img. Namanya selectMode (bukan setMode) karena
-     *  properti `mode` di atas sudah otomatis punya setter setMode() dari Kotlin —
-     *  kalau namanya sama, compiler protes "platform declaration clash". */
-    fun selectMode(newMode: GenerateMode) {
-        mode = newMode
-        errorMessage = null
-    }
-
-    /** Pilih gambar referensi dari galeri HP, lalu kompres otomatis (maks 1024px). */
-    fun setReferenceImage(uri: Uri) {
+    /**
+     * Tambah gambar referensi dari galeri HP (maks total 2), dikompresi
+     * maks 1024px. Referensi pertama membuat rasio jadi Auto, mengikuti
+     * gambar dasar seperti BananaGen.
+     */
+    fun addReferencesFromUris(uris: List<Uri>) {
+        if (uris.isEmpty() || isCompressing) return
+        val slots = MAX_REFERENCES - references.size
+        if (slots <= 0) {
+            referenceMessage = "Maksimal $MAX_REFERENCES gambar referensi."
+            return
+        }
+        referenceMessage = if (uris.size > slots) {
+            "Hanya $slots gambar yang ditambahkan (maksimal $MAX_REFERENCES referensi)."
+        } else {
+            null
+        }
         isCompressing = true
-        errorMessage = null
         viewModelScope.launch {
             try {
-                val compressed = ImageCompressor.compress(app, uri)
-                referenceImage = compressed
-                // Rasio default ngikutin gambar referensi — kalau mau diubah,
-                // tinggal pilih di dropdown Aspect Ratio.
-                editAspectRatio = Options.closestAspectRatio(compressed.width, compressed.height)
-            } catch (e: ImageCompressor.CompressException) {
-                errorMessage = e.message
-            } catch (e: Exception) {
-                errorMessage = "Gagal proses gambar: ${e.message}"
+                for (uri in uris.take(slots)) {
+                    try {
+                        val compressed = ImageCompressor.compress(app, uri)
+                        if (references.isEmpty()) aspectLabel = Options.AUTO
+                        references.add(compressed)
+                    } catch (e: Exception) {
+                        referenceMessage = "Gagal memuat gambar referensi: ${e.message}"
+                    }
+                }
             } finally {
                 isCompressing = false
             }
         }
     }
 
-    fun clearReferenceImage() {
-        referenceImage = null
+    fun removeReference(index: Int) {
+        if (index in references.indices) references.removeAt(index)
+        referenceMessage = null
+    }
+
+    /** Edit gambar yang sudah ada di Galeri: daftar referensi diganti 1 gambar itu. */
+    fun editGalleryItem(item: GalleryItem) {
+        if (isCompressing) return
+        isCompressing = true
+        viewModelScope.launch {
+            try {
+                val file = File(galleryDir, item.fileName)
+                val compressed = ImageCompressor.compressBytes(file.readBytes())
+                references.clear()
+                references.add(compressed)
+                aspectLabel = Options.AUTO
+                referenceMessage = null
+                selectedTab = 0
+            } catch (e: Exception) {
+                referenceMessage = "Gagal memuat gambar galeri: ${e.message}"
+            } finally {
+                isCompressing = false
+            }
+        }
+    }
+
+    /** Pakai lagi prompt dari item galeri (mis. yang gagal) di Beranda. */
+    fun reusePrompt(item: GalleryItem) {
+        prompt = item.prompt
+        if (item.model in Options.TEXT_MODELS) textModel = item.model
+        if (item.aspectRatio in Options.aspectsFor(textModel, isEditing)) {
+            aspectLabel = item.aspectRatio
+        }
+        selectedTab = 0
     }
 
     fun refreshGallery() {
         viewModelScope.launch {
             val loaded = galleryStore.load()
-            // Item pending yang lagi jalan di sesi ini jangan sampai tertimpa
-            // hasil load yang lebih lama urutannya — gabungkan berdasarkan id,
-            // utamakan state yang sudah ada di memori.
+            // Item pending yang lagi jalan jangan tertimpa hasil load lama.
             val inMemory = galleryItems.associateBy { it.id }
             galleryItems = loaded.map { inMemory[it.id] ?: it }
                 .sortedByDescending { it.createdAt }
         }
     }
 
-    fun consumeNavigateToGallery() {
-        navigateToGallery = false
-    }
-
     /**
-     * Filosofi aplikasi: tekan Generate, lalu lupakan.
-     *
-     * Begitu tombol ditekan: prompt disalin, kotak prompt dikosongkan, item
-     * "pending" langsung dibuat di Galeri, dan pengguna langsung dipindah ke
-     * Galeri. Panggilan ke Venice jalan sendiri di latar — berhasil jadi
-     * gambar, gagal jadi item "failed" berisi pesan errornya, dua-duanya di
-     * Galeri. Tidak ada state "sedang generate" global, jadi pengguna bebas
-     * balik ke Beranda dan generate lagi tanpa menunggu yang sebelumnya.
+     * Filosofi generate-lalu-lupakan: snapshot prompt/rasio/model/referensi,
+     * kosongkan kotak prompt dan referensi, buat kartu pending di Galeri,
+     * pindah ke Galeri, proses jalan sendiri di latar. Generate berikutnya
+     * bisa langsung dimulai tanpa menunggu.
      */
     fun generate() {
-        val currentPrompt = prompt.trim()
-        if (currentPrompt.isBlank()) return
-        val currentMode = mode
-        if (currentMode == GenerateMode.IMG2IMG && referenceImage == null) return
+        val promptSnapshot = prompt.trim()
+        if (promptSnapshot.isBlank() || !hasApiKey) return
 
-        // Salin semua yang dibutuhkan proses latar sekarang juga,
-        // karena pengguna bebas mengubah isi Beranda setelah ini.
-        val key = apiKey.value
-        val currentResolution = if (currentMode == GenerateMode.IMG2IMG) editResolution else resolution
-        val currentAspectRatio = if (currentMode == GenerateMode.IMG2IMG) editAspectRatio else aspectRatio
-        val currentImageBase64 = referenceImage?.base64
-        val galleryMode = if (currentMode == GenerateMode.IMG2IMG) {
-            GalleryItem.MODE_IMG2IMG
-        } else {
+        val keySnapshot = apiKey.value
+        val modelSnapshot = activeModel
+        val aspectSnapshot = aspectLabel
+        val aspectToSend = if (aspectSnapshot == Options.AUTO) null else aspectSnapshot
+        val referenceSnapshot = references.map { it.base64 }
+        val mode = if (referenceSnapshot.isEmpty()) {
             GalleryItem.MODE_TEXT2IMAGE
+        } else {
+            GalleryItem.MODE_IMG2IMG
         }
 
-        errorMessage = null
         prompt = ""
-        navigateToGallery = true
+        references.clear()
+        referenceMessage = null
+        selectedTab = 1
 
         viewModelScope.launch {
             val pending = galleryStore.addPending(
-                prompt = currentPrompt,
-                resolution = currentResolution,
-                aspectRatio = currentAspectRatio,
-                mode = galleryMode
+                prompt = promptSnapshot,
+                aspectRatio = aspectSnapshot,
+                mode = mode,
+                model = modelSnapshot
             )
             galleryItems = listOf(pending) + galleryItems
-
             try {
-                val bytes = if (currentMode == GenerateMode.IMG2IMG) {
-                    VeniceApi.editImage(
-                        apiKey = key,
-                        prompt = currentPrompt,
-                        imageBase64 = currentImageBase64!!,
-                        aspectRatio = currentAspectRatio,
-                        resolution = currentResolution
+                val bytes = if (referenceSnapshot.isEmpty()) {
+                    VeniceApi.generate(
+                        apiKey = keySnapshot,
+                        model = modelSnapshot,
+                        prompt = promptSnapshot,
+                        aspectRatio = aspectToSend
                     )
                 } else {
-                    VeniceApi.generate(
-                        apiKey = key,
-                        prompt = currentPrompt,
-                        resolution = currentResolution,
-                        aspectRatio = currentAspectRatio
+                    VeniceApi.editImage(
+                        apiKey = keySnapshot,
+                        prompt = promptSnapshot,
+                        imagesBase64 = referenceSnapshot,
+                        aspectRatio = aspectToSend
                     )
                 }
-                val done = galleryStore.completePending(pending, bytes)
-                if (done != null) replaceGalleryItem(done)
+                galleryStore.completePending(pending, bytes)
+                    ?.let { replaceGalleryItem(it) }
             } catch (e: VeniceApi.VeniceException) {
-                replaceGalleryItem(galleryStore.failPending(pending, e.message ?: "Generate gagal."))
+                replaceGalleryItem(
+                    galleryStore.failPending(pending, e.message ?: "Generate gagal.")
+                )
             } catch (e: Exception) {
                 replaceGalleryItem(
                     galleryStore.failPending(pending, "Ada yang gagal: ${e.message}")
@@ -204,13 +244,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             galleryStore.delete(item)
             galleryItems = galleryItems.filter { it.id != item.id }
-        }
-    }
-
-    fun clearGallery() {
-        viewModelScope.launch {
-            galleryStore.clear()
-            galleryItems = emptyList()
         }
     }
 }

@@ -10,7 +10,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Simpan gambar ke folder Download/VeniceSeedream di penyimpanan HP.
+ * Simpan gambar ke folder Download/Venice di penyimpanan HP.
  * Android 10+ (API 29+) pakai MediaStore, tidak perlu izin.
  * Android 9 ke bawah pakai file langsung (perlu WRITE_EXTERNAL_STORAGE).
  */
@@ -26,7 +26,7 @@ object Downloader {
                         put(MediaStore.Downloads.MIME_TYPE, "image/png")
                         put(
                             MediaStore.Downloads.RELATIVE_PATH,
-                            Environment.DIRECTORY_DOWNLOADS + "/VeniceSeedream"
+                            Environment.DIRECTORY_DOWNLOADS + "/Venice"
                         )
                     }
                     val uri = context.contentResolver.insert(
@@ -41,7 +41,7 @@ object Downloader {
                         Environment.getExternalStoragePublicDirectory(
                             Environment.DIRECTORY_DOWNLOADS
                         ),
-                        "VeniceSeedream"
+                        "Venice"
                     ).apply { mkdirs() }
                     source.copyTo(File(dir, displayName), overwrite = true)
                     true

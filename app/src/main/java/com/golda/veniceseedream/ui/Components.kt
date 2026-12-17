@@ -2,108 +2,146 @@ package com.golda.veniceseedream.ui
 
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.golda.veniceseedream.ui.theme.OnVeniceGold
+import com.golda.veniceseedream.ui.theme.VeniceGold
+import com.golda.veniceseedream.ui.theme.VeniceGoldContainer
 import java.io.File
 
-/** Dropdown tutup-buka / gulung untuk pilihan seperti resolusi & aspect ratio. */
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Logo Venice: huruf V emas di dalam lingkaran gelap bertepi emas.
+ * Dipakai di header, lingkaran API key, dan galeri kosong.
+ */
 @Composable
-fun LabeledDropdown(
-    label: String,
-    options: List<String>,
-    selected: String,
-    onSelected: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var expanded by remember { mutableStateOf(false) }
-
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = { expanded = it },
+fun VeniceMark(size: Dp, modifier: Modifier = Modifier) {
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
-    ) {
-        OutlinedTextField(
-            value = selected,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(label) },
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
-            modifier = Modifier
-                .menuAnchor()
-                .fillMaxWidth()
-        )
-        ExposedDropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false }
-        ) {
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(option) },
-                    onClick = {
-                        onSelected(option)
-                        expanded = false
-                    }
+            .size(size)
+            .clip(CircleShape)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(VeniceGoldContainer, MaterialTheme.colorScheme.surface)
                 )
-            }
-        }
+            )
+            .border(1.5.dp, VeniceGold.copy(alpha = 0.75f), CircleShape)
+    ) {
+        Text(
+            text = "V",
+            color = VeniceGold,
+            fontWeight = FontWeight.Bold,
+            fontSize = (size.value * 0.52f).sp
+        )
     }
 }
 
-/** Tampilkan file PNG lokal sebagai gambar Compose, tanpa library tambahan. */
+/** Avatar lingkaran emas huruf V, seperti avatar inisial di BananaGen. */
 @Composable
-fun LocalPngImage(
+fun VeniceAvatar(size: Dp = 30.dp, modifier: Modifier = Modifier) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(VeniceGold)
+    ) {
+        Text(
+            text = "V",
+            color = OnVeniceGold,
+            fontWeight = FontWeight.Bold,
+            fontSize = (size.value * 0.47f).sp
+        )
+    }
+}
+
+/** Tampilkan gambar dari file lokal; pinch-to-zoom saat [zoomable]. */
+@Composable
+fun LocalImage(
     file: File,
     contentDescription: String?,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    zoomable: Boolean = false,
+    contentScale: ContentScale = ContentScale.Fit,
+    shape: Shape = RectangleShape
 ) {
     val bitmap = remember(file.absolutePath, file.lastModified()) {
         if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
     }
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = contentDescription,
-            modifier = modifier,
-            contentScale = contentScale
+    if (bitmap == null) {
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
         )
+        return
     }
-}
+    var scale by remember(file.absolutePath) { mutableFloatStateOf(1f) }
+    var offsetX by remember(file.absolutePath) { mutableFloatStateOf(0f) }
+    var offsetY by remember(file.absolutePath) { mutableFloatStateOf(0f) }
 
-/** Tampilkan bytes gambar (misal hasil kompresi referensi) sebagai gambar Compose. */
-@Composable
-fun ByteArrayImage(
-    bytes: ByteArray,
-    contentDescription: String?,
-    modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
-) {
-    val bitmap = remember(bytes.size, bytes.contentHashCode()) {
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-    }
-    if (bitmap != null) {
-        Image(
-            bitmap = bitmap.asImageBitmap(),
-            contentDescription = contentDescription,
-            modifier = modifier,
-            contentScale = contentScale
-        )
-    }
+    Image(
+        bitmap = bitmap.asImageBitmap(),
+        contentDescription = contentDescription,
+        contentScale = contentScale,
+        modifier = modifier
+            .clip(shape)
+            .then(if (zoomable) Modifier.clipToBounds() else Modifier)
+            .then(
+                if (zoomable) {
+                    Modifier.graphicsLayer(
+                        scaleX = scale,
+                        scaleY = scale,
+                        translationX = offsetX,
+                        translationY = offsetY
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .then(
+                if (zoomable) {
+                    Modifier.pointerInput(file.absolutePath) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            scale = (scale * zoom).coerceIn(1f, 5f)
+                            if (scale > 1f) {
+                                offsetX += pan.x
+                                offsetY += pan.y
+                            } else {
+                                offsetX = 0f
+                                offsetY = 0f
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
+    )
 }

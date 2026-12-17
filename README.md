@@ -1,131 +1,104 @@
-# Venice Seedream — Aplikasi Android (Kotlin)
+# Venice — Aplikasi Android (Kotlin)
 
-Aplikasi Android untuk generate gambar pakai Venice Seedream, langsung nyambung ke server Venice. Nggak perlu `server.py` lagi.
+Aplikasi Android pribadi untuk generate & edit gambar pakai Venice API,
+dengan UI mengikuti BananaGen. Langsung nyambung ke server Venice.
 
 - Bahasa: Kotlin + Jetpack Compose (Material 3)
-- Tema: dark mode, aksen kuning `#FFC400`
+- Tema: dark, emas BananaGen (`#FFD54F`)
 - Min. Android: 8.0 (API 26) • Target: Android 14 (API 34)
+- Versi 2.0: rombak UI total gaya BananaGen
 
 ## Fitur
 
-1. **Tombol hamburger (kiri atas)** — membuka drawer Pengaturan:
-   - Input API key Venice (ada tombol mata buat lihat/sembunyikan)
-   - Tombol **Simpan** dan **Hapus Key**
-   - Key disimpan lokal di HP pakai DataStore, tidak di-hardcode di kode
-2. **Layar utama (Beranda)**:
-   - Tab switch di atas kotak prompt: **Text2Image** (tetap seperti dulu) dan **Img2Img**
-   - **Text2Image**: kotak input prompt + hitungan karakter, Resolusi (1K, 1.5K, 2K), Aspect Ratio, tombol **Generate**
-   - **Img2Img**: pilih gambar referensi dari galeri HP — tampil preview lengkap dengan info ukuran, tombol **Ganti Gambar** dan **Hapus**. Gambar otomatis dikompresi di HP (sisi terpanjang maks 1024px, JPEG kualitas 85) sebelum dikirim. Prompt-nya berisi instruksi edit, contoh: "ganti langit jadi sunset". Tombol **Edit Gambar**. Resolusi (1K/1.5K/2K) dan Aspect Ratio (8 pilihan) bisa dipilih — rasio default otomatis ngikutin gambar referensi.
-   - **Tekan Generate, lalu lupakan**: begitu tombol ditekan, kotak prompt langsung kosong, aplikasi langsung pindah ke tab **Galeri**, dan prosesnya jalan sendiri di latar. Di Galeri muncul kartu *Sedang dibuat…* yang berubah jadi gambar kalau berhasil, atau jadi kartu gagal berisi pesan errornya kalau gagal — semua peringatan generate ada di Galeri, bukan di Beranda. Beranda memang tanpa gambar hasil, biar nggak dobel dan nggak rame
-   - Karena tidak ada proses yang mengunci Beranda, pengguna bisa balik dan generate lagi tanpa menunggu generate sebelumnya selesai — beberapa generate bisa jalan barengan, masing-masing kartunya sendiri di Galeri
-   - Tombol **Generate/Edit Gambar** menempel di bawah layar (di atas navbar), selalu terlihat tanpa scroll. Preview gambar referensi Img2Img dibatasi tingginya (maks 260dp) supaya prompt dan pilihan di bawahnya tidak terdorong jauh
-3. **Navbar bawah: Beranda | Galeri**:
-   - Galeri grid 2 kolom, tiap kartu ada gambar + prompt + info (Text2Image: resolusi • ratio, Img2Img: "Img2Img • resolusi")
-   - Klik kartu buat lihat besar: ada Download, Pakai Prompt Lagi, dan Hapus
-   - Ada tombol Hapus Semua di atas galeri
-   - Galeri disimpan lokal di HP, jadi tetap ada setelah aplikasi ditutup
+1. **Lingkaran V (pojok kanan atas)** — membuka bottom sheet API key
+   (meniru sheet akun BananaGen): kotak API key beravatar V dengan
+   tombol mata, tombol **Simpan** dan **Hapus Key** berjejer.
+   Titik hijau = key tersimpan, titik merah = belum diisi.
+   Key disimpan lokal di HP pakai DataStore, tidak di-hardcode.
+2. **Beranda** — satu kotak prompt terpadu, tanpa tab Text2Image/Img2Img:
+   - Tombol **+ (0/2)** di dalam kotak prompt untuk gambar referensi,
+     **maksimal 2 gambar** (thumbnail bernomor 1–2, bisa dihapus satu-satu).
+     Ada referensi = mode edit; tanpa referensi = generate dari teks.
+   - **Aspek Rasio** berupa chip (1:1, 9:16, 16:9, Auto, Lainnya).
+     Lainnya membuka bottom sheet grid berisi semua rasio yang didukung
+     model aktif. Auto saat edit = mengikuti gambar referensi pertama.
+   - **Model** di bawah aspek rasio: `seedream-v5-5` atau `krea-2-turbo`
+     untuk teks; begitu ada referensi, model terkunci ke
+     `seedream-v5-5-edit`.
+   - **Resolusi dikunci mati ke 1K** biar irit credits — tidak ada
+     elemen pilihan resolusi.
+   - Tombol **Generate / Edit Gambar** menempel di bawah. Tekan lalu
+     lupakan: prompt & referensi langsung bersih, aplikasi pindah ke
+     Galeri, proses jalan di latar, hasil/gagal muncul sebagai kartu
+     di Galeri. Bisa generate lagi tanpa menunggu yang sebelumnya.
+3. **Galeri** (header "Gambar") — masonry mengikuti rasio asli hasil,
+   badge rasio asli di kartu, menu titik tiga untuk hapus, viewer
+   fullscreen (pinch-to-zoom) dengan Download / Edit / Remix / Hapus.
+   Galeri kosong hanya menampilkan logo V besar.
+   Edit dari galeri memasukkan gambar itu sebagai referensi di Beranda.
 
-Download menyimpan gambar ke folder `Download/VeniceSeedream` di HP.
-
-## Cara membuka & menjalankan
-
-1. Ekstrak ZIP ini.
-2. Buka **Android Studio**, pilih **Open**, arahkan ke folder hasil ekstrak ini (folder yang ada file `settings.gradle.kts`-nya).
-3. Tunggu Gradle sync selesai (butuh internet buat unduh dependency pertama kali).
-   - Proyek ini pakai Gradle 8.7, AGP 8.5.2, Kotlin 2.0.20 — Android Studio versi terbaru sudah cocok.
-   - Kalau Android Studio minta install SDK Platform 34, klik setuju aja.
-4. Sambungkan HP (aktifkan USB debugging) atau pakai emulator, lalu klik **Run ▶**.
-5. Di aplikasi: buka hamburger > isi API key Venice kamu (dari venice.ai/settings/api) > Simpan.
-6. Balik ke Beranda, tulis prompt, pilih resolusi & ratio, pencet **Generate**.
-
-Buat file APK yang bisa di-install langsung: menu **Build > Build App Bundle(s) / APK(s) > Build APK(s)**, hasilnya ada di `app/build/outputs/apk/debug/app-debug.apk`.
-
-## Cara build pakai GitHub Actions (tanpa Android Studio)
-
-Proyek ini sudah termasuk file workflow di `.github/workflows/build-apk.yml`, jadi bisa di-build otomatis di GitHub:
-
-1. Buat repo baru di GitHub, sebaiknya **Private**.
-2. Upload / push **isi folder proyek ini** ke repo itu — pastikan file `settings.gradle.kts` ada di root repo, dan folder `.github/workflows/build-apk.yml` ikut ter-upload. Kalau upload lewat web GitHub, folder `.github` kadang tidak ikut; cara paling aman pakai `git push` dari Termux/PC:
-   ```
-   git init
-   git add .
-   git commit -m "Venice Seedream Android"
-   git branch -M main
-   git remote add origin https://github.com/<username>/<repo>.git
-   git push -u origin main
-   ```
-3. Push ke branch `main` akan otomatis menjalankan build. Bisa juga dijalankan manual: buka tab **Actions** di repo > pilih **Build APK** > **Run workflow**.
-4. Tunggu build selesai (build pertama biasanya 5–10 menit).
-5. Di halaman run yang selesai, download artifact **`app-debug`** di bagian bawah, ekstrak, lalu install `app-debug.apk` di HP. Kalau HP minta izin install dari sumber tak dikenal, nyalakan dulu izinnya.
-
-Catatan: workflow ini pakai `gradle assembleDebug` langsung (bukan `./gradlew`, karena file `gradlew` tidak ikut di ZIP ini), dengan Java 17 dan Gradle 8.7 — sama seperti versi proyek ini (AGP 8.5.2). API key tidak ada di kode, jadi aman di-push; key-nya diisi sendiri di dalam aplikasi setelah APK ter-install.
+Download menyimpan gambar ke folder `Download/Venice` di HP.
 
 ## Cara kerja ke Venice
 
-**Text2Image** (sama persis kayak server.py):
+Semua jalur mengirim `resolution: "1K"` dan `safe_mode: false`.
+`aspect_ratio` hanya dikirim kalau pilihan bukan Auto.
 
-```
-POST https://api.venice.ai/api/v1/image/generate
-Header: Authorization: Bearer <API key kamu>
-Body JSON:
+**Generate dari teks** — `POST https://api.venice.ai/api/v1/image/generate`
+
+```json
 {
   "model": "seedream-v5-5",
   "prompt": "...",
   "resolution": "1K",
-  "aspect_ratio": "1:1",
+  "aspect_ratio": "9:16",
   "format": "png",
   "safe_mode": false
 }
 ```
 
-Response dibaca kayak di `server.py`: ambil `images[0]` (strip awalan data-URI kalau ada), fallback ke `data[0].b64_json`, lalu decode base64 jadi PNG.
-Error 402 ditampilkan sebagai pesan saldo credits habis.
+Model teks bisa diganti `krea-2-turbo` (11 rasio; seedream 8 rasio —
+chip rasio menyesuaikan model aktif supaya tidak menawarkan rasio
+yang ditolak modelnya). Response JSON: ambil `images[0]`,
+fallback `data[0].b64_json`, decode base64 jadi PNG.
 
-**Img2Img** (edit gambar, endpoint terpisah):
+**Edit 1 gambar** — `POST /image/edit`, model `seedream-v5-5-edit`,
+field `image` berisi base64 gambar referensi (dikompresi maks 1024px,
+JPEG 85). Response berupa gambar mentah (binary).
 
-```
-POST https://api.venice.ai/api/v1/image/edit
-Header: Authorization: Bearer <API key kamu>
-Body JSON:
-{
-  "model": "seedream-v5-5-edit",
-  "image": "<base64 gambar referensi, sudah dikompresi maks 1024px>",
-  "prompt": "ganti langit jadi sunset",
-  "aspect_ratio": "9:16",
-  "resolution": "1K",
-  "safe_mode": false
-}
-```
+**Edit 2 gambar** — `POST /image/multi-edit`, model yang sama tapi
+field-nya `modelId` (kekhasan endpoint ini), field `images` berisi
+array 2 base64; gambar pertama adalah gambar dasar, gambar kedua
+referensi tambahan. Response juga gambar mentah.
 
-Bedanya: response `/image/edit` adalah **gambar mentah (binary)**, bukan JSON base64 — jadi langsung dibaca bytes-nya. Model editnya adalah `seedream-v5-5-edit`, varian edit dari Seedream 5.5 yang sama dengan text2image — keunggulannya multi-turn editing: bagian gambar yang tidak diedit tetap sama persis, jadi bisa edit berulang dari hasil edit sebelumnya. `aspect_ratio` dan `resolution` dikirim sesuai pilihan di aplikasi (rasio default ngikutin gambar referensi); dukungan per model belum terkonfirmasi penuh — model edit sebelumnya (`firered-image-edit`) pernah menolak `resolution`, jadi kalau API menolak, errornya nyebutin nama parameternya. Error 422 berarti Venice nolak gambar/prompt-nya.
+Error 402 = saldo credits habis, 401/403 = API key ditolak,
+422 = Venice menolak gambar/prompt.
+
+## Build pakai GitHub Actions
+
+Push ke branch `main` menjalankan workflow `.github/workflows/build-apk.yml`
+(Gradle 8.7, Java 17, `gradle assembleDebug`). Artifact **`app-debug`**
+di halaman run berisi `app-debug.apk` untuk di-install di HP.
+API key tidak ada di kode; key diisi sendiri di aplikasi lewat
+lingkaran V setelah APK ter-install.
 
 ## Struktur proyek (singkat)
 
 ```
 app/src/main/java/com/golda/veniceseedream/
-├── MainActivity.kt          # Rangka aplikasi: TopBar + hamburger, drawer, navbar bawah
+├── MainActivity.kt          # Header "Venice" + lingkaran V, navbar bawah
 ├── data/
-│   ├── VeniceApi.kt         # Panggilan langsung ke Venice API (OkHttp + org.json): generate + edit
-│   ├── ImageCompressor.kt   # Kompresi gambar referensi maks 1024px (JPEG 85) + base64
+│   ├── VeniceApi.kt         # generate / edit / multi-edit, resolusi 1K terkunci
+│   ├── ImageCompressor.kt   # Kompresi referensi maks 1024px + base64
 │   ├── SettingsStore.kt     # Simpan API key (DataStore Preferences)
-│   ├── GalleryStore.kt      # Galeri lokal: PNG + index.json di filesDir/gallery/
-│   └── Downloader.kt        # Simpan ke Download/VeniceSeedream (MediaStore)
+│   ├── GalleryStore.kt      # Galeri lokal: PNG + index.json, pending/done/failed
+│   └── Downloader.kt        # Simpan ke Download/Venice (MediaStore)
 └── ui/
-    ├── MainViewModel.kt     # State & logika generate/edit latar, galeri
-    ├── HomeScreen.kt        # Tab Text2Image/Img2Img, prompt, picker referensi, tombol Generate
-    ├── GalleryScreen.kt     # Grid galeri + dialog detail
-    ├── SettingsDrawer.kt    # Isi drawer Pengaturan API key
-    ├── Components.kt        # Dropdown tutup-buka & penampil gambar lokal
-    ├── Options.kt           # Daftar resolusi & aspect ratio (+ resolusi edit)
-    └── theme/Theme.kt       # Tema dark mode + aksen kuning
+    ├── MainViewModel.kt     # State, referensi maks 2, generate-lalu-lupakan
+    ├── HomeScreen.kt        # Kotak prompt terpadu, chip rasio, model, Generate
+    ├── GalleryScreen.kt     # Masonry, badge rasio, viewer fullscreen
+    ├── ApiKeySheet.kt       # Bottom sheet API key gaya sheet akun BananaGen
+    ├── Options.kt           # Model & daftar rasio per model
+    ├── Components.kt        # Logo V + penampil gambar lokal (zoom)
+    └── theme/Theme.kt       # Tema dark emas BananaGen
 ```
-
-## Catatan
-
-- API key cuma disimpan di HP dan cuma dikirim ke `api.venice.ai` pas generate. Jangan bagikan APK yang sudah kamu isi key-nya ke orang lain kalau key-nya mau tetap privat — sebenarnya key tidak ikut di APK, key tersimpan di data aplikasi di HP masing-masing.
-- Generate butuh internet dan credits Venice yang cukup.
-- Proyek ini belum dicoba build di mesin pembuatnya (tidak ada Android SDK di sana), jadi sync pertama di Android Studio kamu adalah uji build pertamanya. Kalau ada error merah pas sync, kirim screenshot/pesan error-nya biar bisa dibenerin.
-
-## Tes konektor GitHub
-
-Tes push via konektor GitHub Muse — 27 Nov 2026. Img2Img v1.1 sudah terverifikasi end-to-end di HP.

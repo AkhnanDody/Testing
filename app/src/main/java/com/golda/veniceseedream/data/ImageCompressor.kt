@@ -120,4 +120,61 @@ object ImageCompressor {
                 height = targetH
             )
         }
+
+    /**
+     * Versi dari bytes mentah — dipakai saat mengedit gambar yang sudah
+     * ada di Galeri Venice (file lokal, bukan Uri dari picker).
+     */
+    suspend fun compressBytes(raw: ByteArray): CompressedImage =
+        withContext(Dispatchers.IO) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(raw, 0, raw.size, bounds)
+            val origW = bounds.outWidth
+            val origH = bounds.outHeight
+            if (origW <= 0 || origH <= 0) {
+                throw CompressException("File ini bukan gambar yang bisa dibaca.")
+            }
+            val longest = maxOf(origW, origH)
+            val targetW: Int
+            val targetH: Int
+            if (longest <= MAX_SIDE_PX) {
+                targetW = origW
+                targetH = origH
+            } else {
+                val scale = MAX_SIDE_PX.toFloat() / longest
+                targetW = (origW * scale).toInt().coerceAtLeast(1)
+                targetH = (origH * scale).toInt().coerceAtLeast(1)
+            }
+            var sampleSize = 1
+            while (longest / sampleSize > MAX_SIDE_PX) sampleSize *= 2
+            val decoded = BitmapFactory.decodeByteArray(
+                raw, 0, raw.size,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+            ) ?: throw CompressException("File ini bukan gambar yang bisa dibaca.")
+            val bitmap = if (decoded.width != targetW || decoded.height != targetH) {
+                Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                    if (it != decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+            val out = ByteArrayOutputStream()
+            try {
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)) {
+                    throw CompressException("Gagal mengompres gambar.")
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            val bytes = out.toByteArray()
+            CompressedImage(
+                jpegBytes = bytes,
+                base64 = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                width = targetW,
+                height = targetH
+            )
+        }
 }

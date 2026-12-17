@@ -1,26 +1,53 @@
 package com.golda.veniceseedream.ui
 
+/**
+ * Model & aspek rasio Venice.
+ *
+ * Resolusi sengaja tidak ada di sini: dikunci mati ke 1K di VeniceApi
+ * biar irit credits, jadi tidak ada elemen pilihan resolusi di UI.
+ */
 object Options {
-    val RESOLUTIONS = listOf("1K", "1.5K", "2K")
-    val ASPECT_RATIOS = listOf("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9")
-    /** Resolusi & rasio buat img2img — tier & rasio keluarga Seedream. */
-    val EDIT_RESOLUTIONS = listOf("1K", "1.5K", "2K")
-    val EDIT_ASPECT_RATIOS = listOf("1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "21:9")
+    /** Auto = aspect_ratio tidak dikirim; txt2img ikut default model,
+     *  edit gambar mengikuti rasio gambar referensi pertama. */
+    const val AUTO = "Auto"
 
-    /** Cari rasio terdekat dari daftar buat ukuran gambar (lebar x tinggi). */
-    fun closestAspectRatio(width: Int, height: Int): String {
-        if (width <= 0 || height <= 0) return "1:1"
-        val target = width.toFloat() / height
-        val values = mapOf(
-            "1:1" to 1f,
-            "3:2" to 1.5f,
-            "16:9" to (16f / 9f),
-            "21:9" to (21f / 9f),
-            "9:16" to (9f / 16f),
-            "2:3" to (2f / 3f),
-            "3:4" to (3f / 4f),
-            "4:3" to (4f / 3f)
-        )
-        return values.minByOrNull { kotlin.math.abs(it.value - target) }?.key ?: "1:1"
+    const val MODEL_SEEDREAM = "seedream-v5-5"
+    const val MODEL_KREA = "krea-2-turbo"
+    const val MODEL_EDIT = "seedream-v5-5-edit"
+
+    /** Model untuk generate dari teks (tanpa gambar referensi). */
+    val TEXT_MODELS = listOf(MODEL_SEEDREAM, MODEL_KREA)
+
+    // Rasio yang didukung seedream-v5-5 / seedream-v5-5-edit (8 rasio).
+    private val SEEDREAM_RATIOS = listOf(
+        "1:1", "9:16", "16:9", "3:4", "4:3", "2:3", "3:2", "21:9"
+    )
+
+    // krea-2-turbo mendukung 11 rasio (seedream + 4:5, 5:4, 9:21).
+    private val KREA_RATIOS = listOf(
+        "1:1", "9:16", "16:9", "3:4", "4:3", "2:3", "3:2",
+        "4:5", "5:4", "21:9", "9:21"
+    )
+
+    /**
+     * Daftar rasio (termasuk Auto) yang valid untuk keadaan sekarang:
+     * ada referensi = model edit seedream; tanpa referensi = model teks terpilih.
+     * Jadi chip tidak pernah menawarkan rasio yang ditolak modelnya.
+     */
+    fun aspectsFor(textModel: String, hasReferences: Boolean): List<String> {
+        val ratios = when {
+            hasReferences -> SEEDREAM_RATIOS
+            textModel == MODEL_KREA -> KREA_RATIOS
+            else -> SEEDREAM_RATIOS
+        }
+        return listOf(AUTO) + ratios
     }
+
+    /** Semua rasio yang dikenal, buat men-snap ukuran piksel hasil ke label. */
+    val KNOWN_RATIOS: List<Pair<String, Double>> = listOf(
+        "1:1" to 1.0, "9:16" to 9.0 / 16, "16:9" to 16.0 / 9,
+        "3:4" to 3.0 / 4, "4:3" to 4.0 / 3, "2:3" to 2.0 / 3,
+        "3:2" to 3.0 / 2, "4:5" to 4.0 / 5, "5:4" to 5.0 / 4,
+        "21:9" to 21.0 / 9, "9:21" to 9.0 / 21
+    )
 }

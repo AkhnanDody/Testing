@@ -13,179 +13,183 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
- * Port langsung dari server.py:
- * POST https://api.venice.ai/api/v1/image/generate
- * Header: Authorization: Bearer <apiKey>
- * Body: model, prompt, resolution, aspect_ratio, format, safe_mode
+ * Panggilan langsung ke Venice API.
+ *
+ * Resolusi dikunci mati ke 1K di semua jalur biar irit credits —
+ * tidak ada pilihan resolusi di UI dan tidak ada parameter resolusi
+ * yang bisa diubah dari luar file ini.
+ *
+ * - Teks saja  : POST /image/generate  (seedream-v5-5 / krea-2-turbo)
+ * - 1 referensi: POST /image/edit      (seedream-v5-5-edit)
+ * - 2 referensi: POST /image/multi-edit (seedream-v5-5-edit, field modelId)
  */
 object VeniceApi {
 
     private const val BASE_URL = "https://api.venice.ai/api/v1"
+    private const val RESOLUTION = "1K"
+    const val EDIT_MODEL = "seedream-v5-5-edit"
 
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .callTimeout(150, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .callTimeout(210, TimeUnit.SECONDS)
         .build()
 
     class VeniceException(message: String) : Exception(message)
 
+    /**
+     * Generate dari teks. [aspectRatio] null = Auto (tidak dikirim,
+     * model memakai rasio default-nya).
+     */
     suspend fun generate(
         apiKey: String,
+        model: String,
         prompt: String,
-        resolution: String,
-        aspectRatio: String
+        aspectRatio: String?
     ): ByteArray = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
-            throw VeniceException("API key belum diisi. Buka menu hamburger > Pengaturan, lalu isi API key Venice kamu.")
-        }
-        if (prompt.isBlank()) {
-            throw VeniceException("Prompt-nya kosong, isi dulu!")
-        }
+        requireKeyAndPrompt(apiKey, prompt)
 
         val payload = JSONObject().apply {
-            put("model", "seedream-v5-5")
+            put("model", model)
             put("prompt", prompt)
-            put("resolution", resolution)
-            put("aspect_ratio", aspectRatio)
+            put("resolution", RESOLUTION)
+            if (aspectRatio != null) put("aspect_ratio", aspectRatio)
             put("format", "png")
             put("safe_mode", false)
         }
 
-        val request = Request.Builder()
-            .url("$BASE_URL/image/generate")
-            .header("Authorization", "Bearer $apiKey")
-            .header("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-
-        val response = try {
-            client.newCall(request).execute()
-        } catch (e: IOException) {
-            throw VeniceException("Gagal nyambung ke Venice: ${e.message}")
+        val text = executeJson(apiKey, "$BASE_URL/image/generate", payload)
+        val data = try {
+            JSONObject(text)
+        } catch (e: Exception) {
+            throw VeniceException("Response Venice nggak bisa dibaca: ${e.message}")
         }
-
-        response.use { resp ->
-            val text = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw VeniceException(parseErrorBody(resp.code, text))
-            }
-
-            val data = try {
-                JSONObject(text)
-            } catch (e: Exception) {
-                throw VeniceException("Response Venice nggak bisa dibaca: ${e.message}")
-            }
-
-            val b64 = extractBase64(data)
-                ?: throw VeniceException("Gambar nggak ketemu di response Venice")
-
-            try {
-                Base64.decode(b64, Base64.DEFAULT)
-            } catch (e: Exception) {
-                throw VeniceException("Data gambar dari Venice rusak: ${e.message}")
-            }
+        val b64 = extractBase64(data)
+            ?: throw VeniceException("Gambar nggak ketemu di response Venice")
+        try {
+            Base64.decode(b64, Base64.DEFAULT)
+        } catch (e: Exception) {
+            throw VeniceException("Data gambar dari Venice rusak: ${e.message}")
         }
     }
 
     /**
-     * Image-to-image (edit): POST /image/edit
-     * Model: seedream-v5-5-edit — varian edit dari Seedream 5.5 yang sama
-     * dengan text2image (bukan firered lagi). Keunggulannya: multi-turn
-     * editing yang menjaga bagian gambar yang tidak diedit tetap sama.
-     * Gambar dikirim sebagai base64 (sudah dikompresi maks 1024px di client).
-     * Beda dari /image/generate: responsnya GAMBAR MENTAH (binary),
-     * bukan JSON base64 — jadi langsung baca bytes-nya.
-     * Rasio & resolusi: endpoint /image/edit mencantumkan `aspect_ratio`
-     * dan `resolution` sebagai parameter, dan keluarga Seedream mendukung
-     * 8 rasio + tier 1K/1.5K/2K/4K — tapi dukungan per model belum
-     * terkonfirmasi (firered-image-edit dulu langsung menolak `resolution`).
-     * Kalau API menolak salah satunya, errornya nyebutin nama parameternya.
+     * Edit gambar dengan 1–2 referensi (sudah dikompresi maks 1024px).
+     * Gambar pertama adalah gambar dasar, gambar kedua referensi tambahan.
+     * Respons kedua endpoint edit adalah gambar mentah (binary), bukan JSON.
+     * [aspectRatio] null = Auto (mengikuti gambar referensi pertama).
      */
     suspend fun editImage(
         apiKey: String,
         prompt: String,
-        imageBase64: String,
-        aspectRatio: String,
-        resolution: String
+        imagesBase64: List<String>,
+        aspectRatio: String?
     ): ByteArray = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
-            throw VeniceException("API key belum diisi. Buka menu hamburger > Pengaturan, lalu isi API key Venice kamu.")
-        }
-        if (prompt.isBlank()) {
-            throw VeniceException("Prompt-nya kosong, isi dulu! Contoh: ganti langit jadi sunset.")
-        }
-        if (imageBase64.isBlank()) {
+        requireKeyAndPrompt(apiKey, prompt)
+        val images = imagesBase64.filter { it.isNotBlank() }
+        if (images.isEmpty()) {
             throw VeniceException("Gambar referensi belum dipilih.")
         }
 
-        val payload = JSONObject().apply {
-            put("model", "seedream-v5-5-edit")
-            put("image", imageBase64)
-            put("prompt", prompt)
-            put("aspect_ratio", aspectRatio)
-            put("resolution", resolution)
-            put("safe_mode", false)
+        val payload: JSONObject
+        val url: String
+        if (images.size == 1) {
+            url = "$BASE_URL/image/edit"
+            payload = JSONObject().apply {
+                put("model", EDIT_MODEL)
+                put("image", images[0])
+                put("prompt", prompt)
+                if (aspectRatio != null) put("aspect_ratio", aspectRatio)
+                put("resolution", RESOLUTION)
+                put("output_format", "png")
+                put("safe_mode", false)
+            }
+        } else {
+            // multi-edit memakai field modelId (bukan model) — kekhasan
+            // endpoint ini menurut dokumentasi Venice.
+            url = "$BASE_URL/image/multi-edit"
+            payload = JSONObject().apply {
+                put("modelId", EDIT_MODEL)
+                put("images", JSONArray(images))
+                put("prompt", prompt)
+                if (aspectRatio != null) put("aspect_ratio", aspectRatio)
+                put("resolution", RESOLUTION)
+                put("output_format", "png")
+                put("safe_mode", false)
+            }
         }
 
-        val request = Request.Builder()
-            .url("$BASE_URL/image/edit")
+        executeBytes(apiKey, url, payload)
+    }
+
+    private fun requireKeyAndPrompt(apiKey: String, prompt: String) {
+        if (apiKey.isBlank()) {
+            throw VeniceException(
+                "API key belum diisi. Ketuk lingkaran V di pojok kanan atas, lalu isi API key Venice kamu."
+            )
+        }
+        if (prompt.isBlank()) {
+            throw VeniceException("Prompt-nya kosong, isi dulu!")
+        }
+    }
+
+    private fun buildRequest(apiKey: String, url: String, payload: JSONObject): Request =
+        Request.Builder()
+            .url(url)
             .header("Authorization", "Bearer $apiKey")
             .header("Content-Type", "application/json")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
+    private fun executeJson(apiKey: String, url: String, payload: JSONObject): String {
         val response = try {
-            client.newCall(request).execute()
+            client.newCall(buildRequest(apiKey, url, payload)).execute()
         } catch (e: IOException) {
             throw VeniceException("Gagal nyambung ke Venice: ${e.message}")
         }
+        response.use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw VeniceException(parseErrorBody(resp.code, text))
+            return text
+        }
+    }
 
+    private fun executeBytes(apiKey: String, url: String, payload: JSONObject): ByteArray {
+        val response = try {
+            client.newCall(buildRequest(apiKey, url, payload)).execute()
+        } catch (e: IOException) {
+            throw VeniceException("Gagal nyambung ke Venice: ${e.message}")
+        }
         response.use { resp ->
             if (!resp.isSuccessful) {
-                throw VeniceException(parseError(resp))
+                throw VeniceException(parseErrorBody(resp.code, resp.body?.string().orEmpty()))
             }
-            resp.body?.bytes()
-                ?.takeIf { it.isNotEmpty() }
+            return resp.body?.bytes()?.takeIf { it.isNotEmpty() }
                 ?: throw VeniceException("Venice nggak ngembaliin gambar")
         }
     }
 
     /** Baca pesan error dari body JSON; kalau bukan JSON, pakai teks mentah. */
-    private fun parseError(resp: okhttp3.Response): String {
-        val text = try {
-            resp.body?.string().orEmpty()
-        } catch (_: Exception) {
-            ""
-        }
-        return parseErrorBody(resp.code, text)
-    }
-
     private fun parseErrorBody(code: Int, text: String): String {
         var err = text
         try {
             val json = JSONObject(text)
             err = json.optString("error", text)
-            // Kadang error berupa objek
             if (err.isBlank() || err == text) {
                 val errObj = json.optJSONObject("error")
                 if (errObj != null) err = errObj.optString("message", text)
             }
         } catch (_: Exception) { /* pakai teks mentah */ }
-        if (code == 402) {
-            err = "Saldo credits abis! Top up dulu di venice.ai/settings/api"
-        }
-        if (code == 401 || code == 403) {
-            err = "API key ditolak Venice ($err). Cek lagi key-nya di Pengaturan."
-        }
-        if (code == 422) {
-            err = "Venice nolak gambar/prompt ini ($err). Coba kecilin gambarnya atau ubah prompt."
+        when (code) {
+            402 -> err = "Saldo credits abis! Top up dulu di venice.ai/settings/api"
+            401, 403 -> err = "API key ditolak Venice ($err). Cek lagi key-nya lewat lingkaran V di kanan atas."
+            422 -> err = "Venice nolak gambar/prompt ini ($err). Coba ubah prompt atau gambarnya."
         }
         return err.ifBlank { "Venice balas error $code" }
     }
 
-    /** Sama kayak server.py: utamakan "images"[0], fallback "data"[0].b64_json */
+    /** Utamakan "images"[0], fallback "data"[0].b64_json. */
     private fun extractBase64(data: JSONObject): String? {
         val images: JSONArray? = data.optJSONArray("images")
         if (images != null && images.length() > 0) {
